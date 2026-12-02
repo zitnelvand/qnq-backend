@@ -12,6 +12,7 @@ func BuildRootCommand() *cobra.Command {
 		SilenceUsage:  true,
 		Version:       buildinfo.Version,
 	}
+	root.AddCommand(buildVersionCommand())
 
 	return root
 }
