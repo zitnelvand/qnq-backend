@@ -1,9 +1,16 @@
 package cli
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
+	"os"
+	"os/signal"
 	"strconv"
+	"syscall"
+	"time"
 
 	"github.com/go-chi/chi/middleware"
 	"github.com/go-chi/chi/v5"
@@ -39,7 +46,38 @@ The --host and --port flags override environment variables.`,
 			r := chi.NewRouter()
 			r.Use(middleware.Logger)
 
-			return http.ListenAndServe(addr, r)
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+
+			server := &http.Server{Addr: addr, Handler: r}
+			serverErr := make(chan error, 1)
+
+			go func() {
+				serverErr <- server.ListenAndServe()
+			}()
+
+			select {
+			case err := <-serverErr:
+				if errors.Is(err, http.ErrServerClosed) {
+					return nil
+				}
+				return err
+
+			case <-ctx.Done():
+				shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+
+				if err := server.Shutdown(shutdownCtx); err != nil {
+					_ = server.Close()
+					return fmt.Errorf("shut down HTTP server: %w", err)
+				}
+
+				err := <-serverErr
+				if !errors.Is(err, http.ErrServerClosed) {
+					return err
+				}
+				return nil
+			}
 		},
 	}
 
